@@ -1,0 +1,124 @@
+﻿{
+    "realm":  "uts-realm",
+    "enabled":  true,
+    "displayName":  "UTS SBDT Realm",
+    "registrationAllowed":  false,
+    "loginWithEmailAllowed":  true,
+    "duplicateEmailsAllowed":  false,
+    "resetPasswordAllowed":  false,
+    "editUsernameAllowed":  false,
+    "roles":  {
+                  "realm":  [
+                                {
+                                    "name":  "user",
+                                    "description":  "Standard application user"
+                                },
+                                {
+                                    "name":  "admin",
+                                    "description":  "Application administrator"
+                                }
+                            ]
+              },
+    "clients":  [
+                    {
+                        "clientId":  "uts-backend",
+                        "name":  "UTS SBDT Backend",
+                        "description":  "Backend API client",
+                        "enabled":  true,
+                        "protocol":  "openid-connect",
+                        "publicClient":  false,
+                        "clientAuthenticatorType":  "client-secret",
+                        "secret":  "uts-backend-secret",
+                        "standardFlowEnabled":  true,
+                        "implicitFlowEnabled":  false,
+                        "directAccessGrantsEnabled":  true,
+                        "serviceAccountsEnabled":  false,
+                        "authorizationServicesEnabled":  false,
+                        "redirectUris":  [
+                                             "http://api.lokal:8001/*",
+                                             "http://localhost:8001/*"
+                                         ],
+                        "webOrigins":  [
+                                           "http://api.lokal:8001",
+                                           "http://localhost:8001"
+                                       ],
+                        "protocolMappers":  [
+                                                {
+                                                    "name":  "uts-backend-audience",
+                                                    "protocol":  "openid-connect",
+                                                    "protocolMapper":  "oidc-audience-mapper",
+                                                    "consentRequired":  false,
+                                                    "config":  {
+                                                                   "included.client.audience":  "uts-backend",
+                                                                   "id.token.claim":  "false",
+                                                                   "access.token.claim":  "true",
+                                                                   "userinfo.token.claim":  "false"
+                                                               }
+                                                },
+                                                {
+                                                    "name":  "subject-sub-mapper",
+                                                    "protocol":  "openid-connect",
+                                                    "protocolMapper":  "oidc-sub-mapper",
+                                                    "consentRequired":  false,
+                                                    "config":  {
+                                                                   "access.token.claim":  "true",
+                                                                   "id.token.claim":  "true",
+                                                                   "introspection.token.claim":  "true"
+                                                               }
+                                                }
+                                            ],
+                        "defaultClientScopes":  [
+                                                    "web-origins",
+                                                    "acr",
+                                                    "profile",
+                                                    "roles",
+                                                    "email"
+                                                ],
+                        "optionalClientScopes":  [
+                                                     "address",
+                                                     "phone",
+                                                     "offline_access",
+                                                     "microprofile-jwt"
+                                                 ]
+                    }
+                ],
+    "users":  [
+                  {
+                      "username":  "tester",
+                      "enabled":  true,
+                      "email":  "tester@uts.local",
+                      "emailVerified":  true,
+                      "firstName":  "Test",
+                      "lastName":  "User",
+                      "credentials":  [
+                                          {
+                                              "type":  "password",
+                                              "value":  "TesterLocal_2026!",
+                                              "temporary":  false
+                                          }
+                                      ],
+                      "realmRoles":  [
+                                         "user"
+                                     ]
+                  },
+                  {
+                      "username":  "admin-test",
+                      "enabled":  true,
+                      "email":  "admin@uts.local",
+                      "emailVerified":  true,
+                      "firstName":  "Test",
+                      "lastName":  "Admin",
+                      "credentials":  [
+                                          {
+                                              "type":  "password",
+                                              "value":  "AdminTest_2026!",
+                                              "temporary":  false
+                                          }
+                                      ],
+                      "realmRoles":  [
+                                         "user",
+                                         "admin"
+                                     ]
+                  }
+              ]
+}

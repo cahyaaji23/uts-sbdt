@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: uts-sbdt-config
+  namespace: uts-sbdt
+data:
+  PROJECT_NAME: "uts-sbdt"
+  POSTGRES_DB: "inference_db"
+  PRIMARY_HOST: "postgres-primary"
+  PRIMARY_PORT: "5432"
+  REPLICA_HOST: "postgres-replica"
+  REPLICA_PORT: "5432"
+  KEYCLOAK_REALM: "uts-realm"
+  KEYCLOAK_CLIENT_ID: "uts-backend"
+  KEYCLOAK_ISSUER_URL: "http://auth.lokal/realms/uts-realm"
+  KEYCLOAK_INTERNAL_URL: "http://keycloak:8080"

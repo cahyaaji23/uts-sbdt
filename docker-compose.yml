@@ -1,0 +1,210 @@
+name: uts-sbdt
+
+services:
+  # ==========================================================
+  # POSTGRESQL PRIMARY
+  # ==========================================================
+  postgres-primary:
+    image: ${POSTGRES_IMAGE}
+    container_name: postgres-primary
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      APP_DB_USER: ${APP_DB_USER}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+      REPLICATION_USER: ${REPLICATION_USER}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD}
+
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+      - -c
+      - password_encryption=scram-sha-256
+
+    ports:
+      - "${PRIMARY_DB_HOST_PORT}:5432"
+
+    volumes:
+      - primary_data:/var/lib/postgresql/data
+      - ./database/primary/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./database/primary/01-replication.sh:/docker-entrypoint-initdb.d/02-replication.sh:ro
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+    networks:
+      - uts-network
+
+  # ==========================================================
+  # POSTGRESQL READ REPLICA
+  # ==========================================================
+  postgres-replica:
+    image: ${POSTGRES_IMAGE}
+    container_name: postgres-replica
+    restart: unless-stopped
+    user: postgres
+
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      REPLICATION_USER: ${REPLICATION_USER}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD}
+      PRIMARY_HOST: ${PRIMARY_HOST}
+      PRIMARY_PORT: ${PRIMARY_PORT}
+      PGDATA: /var/lib/postgresql/data
+
+    entrypoint:
+      - /bin/bash
+      - /scripts/start-replica.sh
+
+    ports:
+      - "${REPLICA_DB_HOST_PORT}:5432"
+
+    volumes:
+      - replica_data:/var/lib/postgresql/data
+      - ./database/replica/start-replica.sh:/scripts/start-replica.sh:ro
+
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+    networks:
+      - uts-network
+
+  # ==========================================================
+  # KEYCLOAK SSO
+  # ==========================================================
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: keycloak
+    restart: unless-stopped
+
+    command:
+      - start-dev
+      - --import-realm
+      - --http-enabled=true
+      - --hostname=http://auth.lokal:8081
+      - --hostname-strict=false
+
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD}
+      KC_HEALTH_ENABLED: "true"
+
+    ports:
+      - "${KEYCLOAK_HOST_PORT}:8080"
+
+    volumes:
+      - keycloak_data:/opt/keycloak/data
+      - ./keycloak/uts-realm.json:/opt/keycloak/data/import/uts-realm.json:ro
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - timeout 5 bash -c '</dev/tcp/127.0.0.1/9000'
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+
+    networks:
+      - uts-network
+
+  # ==========================================================
+  # FASTAPI BACKEND
+  # ==========================================================
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+
+    container_name: uts-sbdt-backend
+    restart: unless-stopped
+
+    environment:
+      PROJECT_NAME: ${PROJECT_NAME}
+
+      POSTGRES_DB: ${POSTGRES_DB}
+      APP_DB_USER: ${APP_DB_USER}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+
+      PRIMARY_HOST: ${PRIMARY_HOST}
+      PRIMARY_PORT: ${PRIMARY_PORT}
+
+      REPLICA_HOST: ${REPLICA_HOST}
+      REPLICA_PORT: ${REPLICA_PORT}
+
+      KEYCLOAK_REALM: ${KEYCLOAK_REALM}
+      KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID}
+      KEYCLOAK_ISSUER_URL: ${KEYCLOAK_ISSUER_URL}
+      KEYCLOAK_INTERNAL_URL: ${KEYCLOAK_INTERNAL_URL}
+
+    ports:
+      - "${API_HOST_PORT}:8000"
+
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      postgres-replica:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+    networks:
+      - uts-network
+
+# ============================================================
+# VOLUMES
+# ============================================================
+volumes:
+  primary_data:
+    name: uts-sbdt_primary_data
+
+  replica_data:
+    name: uts-sbdt_replica_data
+
+  keycloak_data:
+    name: uts-sbdt_keycloak_data
+
+# ============================================================
+# NETWORK
+# ============================================================
+networks:
+  uts-network:
+    name: uts-sbdt-network
+    driver: bridge

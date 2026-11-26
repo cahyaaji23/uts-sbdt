@@ -1,0 +1,82 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-init-scripts
+  namespace: uts-sbdt
+data:
+  01-init.sql: |
+    CREATE TABLE IF NOT EXISTS public.inference_history (
+        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        user_sub VARCHAR(255) NOT NULL,
+        input_data JSONB NOT NULL,
+        prediction VARCHAR(255) NOT NULL,
+        confidence DOUBLE PRECISION,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_inference_user_sub ON public.inference_history (user_sub);
+    CREATE INDEX IF NOT EXISTS idx_inference_created_at ON public.inference_history (created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_inference_prediction ON public.inference_history (prediction);
+
+  02-replication.sh: |
+    #!/usr/bin/env bash
+    set -Eeuo pipefail
+    : "${POSTGRES_USER:?POSTGRES_USER is required}"
+    : "${POSTGRES_DB:?POSTGRES_DB is required}"
+    : "${APP_DB_USER:?APP_DB_USER is required}"
+    : "${APP_DB_PASSWORD:?APP_DB_PASSWORD is required}"
+    : "${REPLICATION_USER:?REPLICATION_USER is required}"
+    : "${REPLICATION_PASSWORD:?REPLICATION_PASSWORD is required}"
+
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
+      --set=app_user="$APP_DB_USER" --set=app_password="$APP_DB_PASSWORD" \
+      --set=replication_user="$REPLICATION_USER" --set=replication_password="$REPLICATION_PASSWORD" <<'SQL'
+    SELECT format('CREATE ROLE %I WITH LOGIN PASSWORD %L', :'app_user', :'app_password')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user') \gexec
+
+    SELECT format('CREATE ROLE %I WITH LOGIN REPLICATION PASSWORD %L', :'replication_user', :'replication_password')
+    WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'replication_user') \gexec
+
+    SELECT format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), :'app_user') \gexec
+    SELECT format('GRANT USAGE ON SCHEMA public TO %I', :'app_user') \gexec
+    SELECT format('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %I', :'app_user') \gexec
+    SELECT format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO %I', :'app_user') \gexec
+    SELECT format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %I', :'app_user') \gexec
+    SELECT format('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO %I', :'app_user') \gexec
+    SQL
+
+    REPLICATION_RULE="host replication ${REPLICATION_USER} 0.0.0.0/0 scram-sha-256"
+    if ! grep -Fqx "$REPLICATION_RULE" "$PGDATA/pg_hba.conf"; then
+        printf '%s\n' "$REPLICATION_RULE" >> "$PGDATA/pg_hba.conf"
+    fi
+
+  start-replica.sh: |
+    #!/usr/bin/env bash
+    set -Eeuo pipefail
+    : "${PGDATA:?PGDATA is required}"
+    : "${PRIMARY_HOST:?PRIMARY_HOST is required}"
+    : "${PRIMARY_PORT:?PRIMARY_PORT is required}"
+    : "${POSTGRES_DB:?POSTGRES_DB is required}"
+    : "${REPLICATION_USER:?REPLICATION_USER is required}"
+    : "${REPLICATION_PASSWORD:?REPLICATION_PASSWORD is required}"
+
+    create_pgpass() {
+        printf '%s:%s:%s:%s:%s\n' "$PRIMARY_HOST" "$PRIMARY_PORT" '*' "$REPLICATION_USER" "$REPLICATION_PASSWORD" > "$PGDATA/.pgpass"
+        chmod 0600 "$PGDATA/.pgpass"
+        export PGPASSFILE="$PGDATA/.pgpass"
+    }
+
+    if [ ! -s "$PGDATA/PG_VERSION" ]; then
+        mkdir -p "$PGDATA"
+        until pg_isready -h "$PRIMARY_HOST" -p "$PRIMARY_PORT" -U "$REPLICATION_USER" -d "$POSTGRES_DB"; do
+            sleep 3
+        done
+        find "$PGDATA" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+        export PGPASSWORD="$REPLICATION_PASSWORD"
+        pg_basebackup -h "$PRIMARY_HOST" -p "$PRIMARY_PORT" -U "$REPLICATION_USER" -D "$PGDATA" -Fp -Xs -P -R
+        unset PGPASSWORD
+        create_pgpass
+        chmod 0700 "$PGDATA"
+    else
+        create_pgpass
+    fi
+    exec /usr/local/bin/docker-entrypoint.sh postgres
